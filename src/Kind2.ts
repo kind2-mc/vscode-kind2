@@ -567,7 +567,7 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
     mainComponent.hasRunningAnalysis = true;
     this._runningChecks.set(mainComponent, tokenSource);
     await this.sendKind2Request(`kind2/${analysisType}`, mainComponent.uri, mainComponent.name, mainComponent.kind, tokenSource.token).catch(reason => {
-      if (reason.message.includes("cancelled") || reason.message === "") {
+      if (reason.message.includes("cancelled")) {
         this._runningChecks.delete(mainComponent);
         mainComponent.analyses = [];
         mainComponent.state = ["stopped"];
