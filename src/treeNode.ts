@@ -188,23 +188,24 @@ export class Component {
     return properties;
   }
   get state(): State[] {
+    console.log("Getting state for component " + this.name);
      if (this._hasRunningAnalysis) {
+      console.log("Component " + this.name + " has a running analysis. Returning state: running");
       return ["running"];
     }
     if (this._analyses.length == 0) {
+      console.log("Component " + this.name + " has no analyses. Returning state: " + this._state);
       return this._state;
     }
-    let passedProperties = new Set<string>();
-    let failedProperties = new Set<string>();
-    let unknownProperties = new Set<string>();
-    let erroredProperties = new Set<string>();
+    // The answer for a property is the
+    // one from the latest analysis that has it: an earlier counterexample may be
+    // spurious, found with a subsystem's contract in place of its definition.
+    let latestStates = new Map<string, State>();
     var ret : State[] = [];
     for (const analysis of this._analyses) {
       for (const property of analysis.properties) {
-        if (property.state === "passed" || property.state === "reachable") { passedProperties.add(property.name); }
-        if (property.state === "failed" || property.state === "unreachable") { failedProperties.add(property.name); }
-        if (property.state === "unknown") { unknownProperties.add(property.name); }
-        if (property.state === "errored") { erroredProperties.add(property.name); }
+        console.log("Component " + this.name + " has property " + property.name + " with state " + property.state);
+        latestStates.set(property.name, property.state);
       }
       // "Trivial" type declaration realizability checks give a question mark
       if (analysis.realizability === "realizable" && !this.hasRefType && analysis.realizabilitySource === "type") {
@@ -230,17 +231,29 @@ export class Component {
       }
     }
     if (ret.length !== 0) {
+      console.log("Component " + this.name + " has realizability results: " + ret.join(", "));
       return ret;
     }
-    for (const name of passedProperties) {
-      failedProperties.delete(name);
-      unknownProperties.delete(name);
+    let passedProperties = new Set<string>();
+    let failedProperties = new Set<string>();
+    let unknownProperties = new Set<string>();
+    let erroredProperties = new Set<string>();
+    for (const [name, state] of latestStates) {
+      if (state === "passed" || state === "reachable") { passedProperties.add(name); }
+      if (state === "failed" || state === "unreachable") { failedProperties.add(name); }
+      if (state === "unknown") { unknownProperties.add(name); }
+      if (state === "errored") { erroredProperties.add(name); }
     }
     if (erroredProperties.size !== 0) {
+      console.log("Component " + this.name + " has errored properties: " + Array.from(erroredProperties).join(", "));
       return ["errored"];
     }
     if (failedProperties.size !== 0) {
       return ["failed"];
+    }
+    // A node is only passed if Kind 2 proved every property, not just some.
+    if (unknownProperties.size !== 0) {
+      return ["unknown"];
     }
     if (passedProperties.size !== 0) {
       return ["passed"]
@@ -252,6 +265,7 @@ export class Component {
         return ["passed"];
       }
     }
+    console.log("Component " + this.name + " has no properties and no analyses. Returning unknown state.");
     return ["unknown"];
   }
   containsUnrealizable() {
