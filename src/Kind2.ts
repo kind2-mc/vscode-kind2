@@ -5,7 +5,7 @@
  */
 
 
-import { CancellationToken, CancellationTokenSource, CodeLens, CodeLensProvider, DecorationOptions, Event, EventEmitter, ExtensionContext, Position, ProviderResult, Range, ShellExecution, Task, tasks, TaskScope, TextDocument, TextEditorDecorationType, TreeDataProvider, TreeItem, TreeItemCollapsibleState, TreeView, Uri, window, MarkdownString, workspace } from "vscode";
+import { CancellationToken, CancellationTokenSource, CodeLens, CodeLensProvider, DecorationOptions, Event, EventEmitter, ExtensionContext, Position, ProviderResult, Range, ShellExecution, Task, tasks, TaskScope, TextDocument, TextDocumentChangeEvent, TextEditorDecorationType, TreeDataProvider, TreeItem, TreeItemCollapsibleState, TreeView, Uri, window, MarkdownString, workspace } from "vscode";
 import { BaseLanguageClient } from "vscode-languageclient";
 import { Analysis, Component, File, Property, State, statePath, TreeNode, stateColor, Container } from "./treeNode";
 // Web panel is not yet compatible with web version of Kind 2, so this import is commented out for now
@@ -14,12 +14,24 @@ import { WebPanel } from "./webviewPanel";
 type AnalysisType = "check" | "minimalCutSet" | "realizability"; 
 
 export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
+  // Internal flag: hide a file's code lenses and gutter decorations as soon as
+  // it is edited, until the language server sends its new components. The
+  // server waits for a pause in typing before it re-parses, and until then the
+  // old results point at lines from before the edit.
+  public static invalidateResultsOnEdit = true;
+  // Internal flag: an edit stops the running checks it makes out of date (see
+  // cancelChecksAffectedBy). Outside safe mode, each cancelled check currently
+  // leaves 2 solver processes behind (a Kind 2 bug), hence the switch.
+  public static cancelChecksOnEdit = false;
+
   private _fileMap: Map<String, Set<String>>;
   private _files: File[];
   private _runningChecks: Map<Component, CancellationTokenSource>;
   private readonly _treeDataChanged: EventEmitter<TreeNode | null | undefined>;
   private readonly _codeLensesChanged: EventEmitter<void>;
   private readonly _decorationTypeMap: Map<State, TextEditorDecorationType>;
+  // Files edited since their components last arrived (as Uri.toString()); their code lenses and decorations are hidden.
+  private readonly _staleUris = new Set<string>();
 
   private getStateIconUri(state: State): Uri {
     const iconPath = statePath(state).split("/");
@@ -34,6 +46,7 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
     this._codeLensesChanged = new EventEmitter<void>();
     this.onDidChangeTreeData = this._treeDataChanged.event;
     this.onDidChangeCodeLenses = this._codeLensesChanged.event;
+    _context.subscriptions.push(workspace.onDidChangeTextDocument(event => this.invalidateResults(event)));
     this._decorationTypeMap = new Map<State, TextEditorDecorationType>([
       [ "pending",                window.createTextEditorDecorationType({ gutterIconPath: this.getStateIconUri("pending"),                backgroundColor: stateColor("pending") }) ],
       [ "running",                window.createTextEditorDecorationType({ gutterIconPath: this.getStateIconUri("running"),                backgroundColor: stateColor("running") }) ],
@@ -69,6 +82,9 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
 
   provideCodeLenses(document: TextDocument, _token: CancellationToken): ProviderResult<CodeLens[]> {
     let codeLenses: CodeLens[] = [];
+    if (this._staleUris.has(document.uri.toString())) {
+      return codeLenses;
+    }
     let file = this._files.find(file => Uri.parse(file.uri).toString() === document.uri.toString());    if (file) {
       for (const component of file.components) {
         let range = new Range(component.line, 0, component.line, 0);
@@ -282,6 +298,39 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
     return element.parent;
   }
 
+  // Hides the code lenses and decorations of an edited file until its new components arrive,
+  // and stops the checks the edit makes out of date.
+  private invalidateResults(event: TextDocumentChangeEvent): void {
+    if (event.contentChanges.length === 0) {
+      return;
+    }
+    const uri = event.document.uri.toString();
+    // On every edit, not just the first: a check can be started from the tree view while results are hidden.
+    if (Kind2.cancelChecksOnEdit) {
+      this.cancelChecksAffectedBy(uri);
+    }
+    if (!Kind2.invalidateResultsOnEdit || this._staleUris.has(uri) || !this._files.some(f => Uri.parse(f.uri).toString() === uri)) {
+      return;
+    }
+    this._staleUris.add(uri);
+    this._codeLensesChanged.fire();
+    this.updateDecorations();
+  }
+
+  // Cancels the running checks of components in the given file, and of components
+  // in files that include it. Their results describe the text from before the edit,
+  // and once the new components arrive they are dropped anyway (handleCheck only
+  // accepts results for the component objects the check was started on).
+  private cancelChecksAffectedBy(uri: string): void {
+    for (const [component, tokenSource] of this._runningChecks) {
+      const included = this._fileMap.get(component.uri) ?? new Set<String>();
+      if (Uri.parse(component.uri).toString() === uri
+          || Array.from(included).some(file => Uri.parse(file.toString()).toString() === uri)) {
+        tokenSource.cancel();
+      }
+    }
+  }
+
   public updateDecorations(): void {
     let decorations = new Map<string, Map<State, DecorationOptions[]>>();
     for (const file of this._files) {
@@ -345,6 +394,11 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
       }
     }
     for (const uri of decorations.keys()) {
+      if (this._staleUris.has(Uri.parse(uri).toString())) {
+        for (const options of decorations.get(uri)!.values()) {
+          options.length = 0;
+        }
+      }
       let editor = window.visibleTextEditors.find(editor => editor.document.uri.toString() === Uri.parse(uri).toString());
       for (const state of <State[]>["pending", "running", "passed", "reachable", "failed", "unreachable", "stopped", "unknown", "errored", "realizable", "unrealizable", "inputs realizable", "contract realizable", 
                                     "inputs unrealizable", "contract unrealizable", "type realizable", "type unrealizable", "conflicting","ivc", 
@@ -419,6 +473,11 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
       mainFile.components = []
       newFiles.push(mainFile);
     }
+    // Only new components make the file's results current again. With none,
+    // as after a parse error, the old ones are kept, at lines from before the edit.
+    if (components.length !== 0) {
+      this._staleUris.delete(Uri.parse(uri).toString());
+    }
     const fileSet = this._fileMap.get(uri);
     if (!fileSet) {
       throw new Error("File map does not contain main file: " + uri);
@@ -486,13 +545,14 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
     mainComponent.hasRunningAnalysis = true;
     this._runningChecks.set(mainComponent, tokenSource);
     await this.sendKind2Request(`kind2/${analysisType}`, mainComponent.uri, mainComponent.name, mainComponent.kind, tokenSource.token).catch(reason => {
-      if (reason.message.includes("cancelled")) {
+      if (reason.message.includes("cancelled") || reason.message === "") {
         this._runningChecks.delete(mainComponent);
         mainComponent.analyses = [];
         mainComponent.state = ["stopped"];
         console.log("Check has been cancelled for " + mainComponent + "(state:" + mainComponent.state + ")")
       } else {
         window.showErrorMessage(reason.message);
+        console.log("CHECK HAS FAILED FOR " + mainComponent + "(state:" + mainComponent.state + ") because " + reason.message + reason);
         mainComponent.analyses = [];
         mainComponent.state = ["errored"];
       }
@@ -613,6 +673,7 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
 
   // Handle a single update from the LSP about a running check.
   public async handleCheck(uri: string, name: string, values: string[]) {
+    console.log("Received check results for " + name + " in " + uri);
     let mainComponent = this.findMainComponent(uri, name);
     if(!this._runningChecks.has(mainComponent)) return;
     console.log("Main component is:" + mainComponent);
@@ -726,6 +787,7 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
   }
   // Finish a running check
   public async checkComplete(uri: string, name: string){
+    console.log("Check complete for " + name + " in " + uri);
     let mainComponent = this.findMainComponent(uri, name);
     mainComponent.hasRunningAnalysis = false;
     this._runningChecks.delete(mainComponent);
