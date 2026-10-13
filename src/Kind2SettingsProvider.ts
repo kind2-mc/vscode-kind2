@@ -68,6 +68,11 @@ let settingTree: SettingTreeNode = {
         { setting: { name: "Compositional", varPath: "kind2.contracts", varName: "compositional", commandType: "toggle"} },
         { setting: { name: "Modular",       varPath: "kind2",           varName: "modular",       commandType: "toggle"} }
       ]
+    },
+    {
+      category: { name: "Editor" }, children: [
+        { setting: { name: "Parse on Save", varPath: "kind2", varName: "parse_on_save", commandType: "toggle"} }
+      ]
     }
   ]
 };
