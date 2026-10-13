@@ -15,12 +15,9 @@ type AnalysisType = "check" | "minimalCutSet" | "realizability";
 
 export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
   // Internal flag: hide a file's code lenses and gutter decorations as soon as
-  // it is edited, until the language server sends its new components. The
-  // server waits for a pause in typing before it re-parses, and until then the
-  // old results point at lines from before the edit.
-  public static invalidateResultsOnEdit = true;
-  // Internal flag: an edit stops the running checks it makes out of date (see
-  // cancelChecksAffectedBy). Outside safe mode, each cancelled check currently
+  // it is edited.
+  public static invalidateDecorationsOnEdit = true;
+  // Internal flag: an edit stops the running checks it makes out of date. Outside safe mode, each cancelled check currently
   // leaves 2 solver processes behind (a Kind 2 bug), hence the switch.
   public static cancelChecksOnEdit = false;
 
@@ -50,7 +47,7 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
     this._codeLensesChanged = new EventEmitter<void>();
     this.onDidChangeTreeData = this._treeDataChanged.event;
     this.onDidChangeCodeLenses = this._codeLensesChanged.event;
-    _context.subscriptions.push(workspace.onDidChangeTextDocument(event => this.invalidateResults(event)));
+    _context.subscriptions.push(workspace.onDidChangeTextDocument(event => this.invalidateDecorations(event)));
     this._decorationTypeMap = new Map<State, TextEditorDecorationType>([
       [ "pending",                window.createTextEditorDecorationType({ gutterIconPath: this.getStateIconUri("pending"),                backgroundColor: stateColor("pending") }) ],
       [ "running",                window.createTextEditorDecorationType({ gutterIconPath: this.getStateIconUri("running"),                backgroundColor: stateColor("running") }) ],
@@ -303,7 +300,7 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
 
   // Hides the code lenses and decorations of an edited file until its new components arrive,
   // and stops the checks the edit makes out of date.
-  private invalidateResults(event: TextDocumentChangeEvent): void {
+  private invalidateDecorations(event: TextDocumentChangeEvent): void {
     if (event.contentChanges.length === 0) {
       return;
     }
@@ -312,7 +309,7 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
     if (Kind2.cancelChecksOnEdit) {
       this.cancelChecksAffectedBy(uri);
     }
-    if (!Kind2.invalidateResultsOnEdit || this._staleUris.has(uri) || !this._files.some(f => Uri.parse(f.uri).toString() === uri)) {
+    if (!Kind2.invalidateDecorationsOnEdit || this._staleUris.has(uri) || !this._files.some(f => Uri.parse(f.uri).toString() === uri)) {
       return;
     }
     this._staleUris.add(uri);
@@ -574,7 +571,7 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
         console.log("Check has been cancelled for " + mainComponent + "(state:" + mainComponent.state + ")")
       } else {
         window.showErrorMessage(reason.message);
-        console.log("CHECK HAS FAILED FOR " + mainComponent + "(state:" + mainComponent.state + ") because " + reason.message + reason);
+        console.log("Check has failed for " + mainComponent + "(state:" + mainComponent.state + ") because " + reason.message + reason);
         mainComponent.analyses = [];
         mainComponent.state = ["errored"];
       }
