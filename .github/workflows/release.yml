@@ -82,10 +82,15 @@ jobs:
     runs-on: ubuntu-latest
     needs: [version, build]
     if: success()
+    # Trusted Publishing: vsce exchanges the job's GitHub OIDC token for a
+    # short-lived Marketplace token, so no PAT is stored. This requires a
+    # Trusted Publishing policy for this repository and workflow on the
+    # kind2-mc publisher at https://marketplace.visualstudio.com/manage.
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Download extension artifacts
         uses: actions/download-artifact@v8
       - name: Publish extension
-        run: npx vsce publish --packagePath $(find . -iname *.vsix) ${{ needs.version.outputs.pre-release-flag }}
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: npx @vscode/vsce@4.1.1 publish --oidc --packagePath $(find . -iname *.vsix) ${{ needs.version.outputs.pre-release-flag }}
