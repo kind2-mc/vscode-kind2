@@ -1,3 +1,6 @@
+### Version 0.15.2 (pre-release)
+- Downscale extension icon to meet Marketplace size limit
+
 ### Version 0.15.1 (pre-release)
 - Add syntax highlighting for match blocks
 - Update Kind 2 to latest development version in `main` branch
