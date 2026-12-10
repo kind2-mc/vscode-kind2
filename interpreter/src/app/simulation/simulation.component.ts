@@ -94,8 +94,30 @@ export class SimulationComponent implements OnInit {
     return this._ndVars.length > 0;
   }
 
-  public isDisabled(component: Interpretation, stream: Stream): boolean {
-    return this.hasND() || component !== this._components[0] || stream.class !== "input";
+  public isDisabled(component: Interpretation, stream: Stream, value?: StreamValue[]): boolean {
+    return this.hasND() || component !== this._components[0] || stream.class !== "input"
+      || (value !== undefined && this.isLockedStep(stream, value));
+  }
+
+  // A `const` input of the main node: only its first step can be edited.
+  public isConstantInput(stream: Stream): boolean {
+    return stream.class === "input" && stream.constant === true;
+  }
+
+  // True for every step of a constant input except the first.
+  public isLockedStep(stream: Stream, value: StreamValue[]): boolean {
+    return this.isConstantInput(stream) && value !== stream.instantValues[0];
+  }
+
+  // Copy the first step's value of a constant input to all its other steps.
+  private propagateConstant(stream: Stream): void {
+    if (!this.isConstantInput(stream) || stream.instantValues.length === 0) {
+      return;
+    }
+    const first = stream.instantValues[0][1];
+    for (let i = 1; i < stream.instantValues.length; ++i) {
+      stream.instantValues[i][1] = structuredClone(first);
+    }
   }
 
   public valueToString(value: any): string | String | undefined {
@@ -116,12 +138,13 @@ export class SimulationComponent implements OnInit {
   }
 
   public checkboxChanged(component: Interpretation, stream: Stream, value: (StreamValue)[], event: Event): void {
-    if (this.isDisabled(component, stream)) {
+    if (this.isDisabled(component, stream, value)) {
       if (typeof value[1] === "boolean") {
         (event.target as HTMLInputElement).checked = value[1];
       }
     } else {
       value[1] = (event.target as HTMLInputElement).checked;
+      this.propagateConstant(stream);
     }
   }
   public getValueFromString(val: string, type: string): StreamValue {
@@ -151,8 +174,8 @@ export class SimulationComponent implements OnInit {
         return -1;
     }
   }
-  public inputChanged(type: string, value: (StreamValue)[], event: Event): void {
-    
+  public inputChanged(stream: Stream, value: (StreamValue)[], event: Event): void {
+     const type = stream.type;
      switch (type) {
       case "bool":
         value[1] = (event.target as HTMLInputElement).checked;
@@ -167,6 +190,7 @@ export class SimulationComponent implements OnInit {
       default:
         console.error("Unknown type: " + type);
     }
+    this.propagateConstant(stream);
   }
 
   public columnsChangedEvent(event: Event): void {
@@ -191,9 +215,14 @@ export class SimulationComponent implements OnInit {
               case "real":
               case "enum":
               case "array":
-              case "subrange":
-                stream.instantValues.push([i, this.defaultValueFor(stream.type, stream.typeInfo)]);
+              case "subrange": {
+                // New steps of a constant input take the value of its first step
+                const newValue = this.isConstantInput(stream) && i > 0
+                  ? structuredClone(stream.instantValues[0][1])
+                  : this.defaultValueFor(stream.type, stream.typeInfo);
+                stream.instantValues.push([i, newValue]);
                 break;
+              }
             }
           } else {
             stream.instantValues.push([i]);
@@ -362,9 +391,14 @@ export class SimulationComponent implements OnInit {
 
     }
   }
+  // The array editor shows values without allowing edits: outputs, and the
+  // later steps of a constant input.
+  public arrayEditorReadOnly: boolean = false;
+
   public openArrayEditor(stream: Stream, values: StreamValue[]): void {
     this.currentStream = stream;
-    
+    this.arrayEditorReadOnly = stream.class === "output" || this.isLockedStep(stream, values);
+
 
     if(values[1] !== undefined){
       this.arrayValues = values[1] as StreamValue[];
@@ -387,6 +421,7 @@ export class SimulationComponent implements OnInit {
 
   public closeArrayEditor(): void {
     this.showArrayEditor = false;
+    this.arrayEditorReadOnly = false;
     this.currentStream = null;
     this.arrayValues = [];
     this.unsavedValues = [];
@@ -404,10 +439,13 @@ export class SimulationComponent implements OnInit {
     }else {
       this.unsavedValues.forEach((value, index) => {
         this.arrayValues[index] = this.getValueFromString(value as string, this.currentStream?.typeInfo.baseType);
-        
+
       });
     }
 
+    if (this.currentStream !== null) {
+      this.propagateConstant(this.currentStream);
+    }
     this.closeArrayEditor();
   }
   public showViewArrayButton(stream: Stream): boolean {
