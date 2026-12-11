@@ -23,16 +23,17 @@
             <i *ngSwitchCase="&quot;input&quot;" class="bi bi-box-arrow-in-right inputIcon"></i>
             <i *ngSwitchCase="&quot;output&quot;" class="bi bi-box-arrow-right outputIcon"></i>
             <i *ngSwitchCase="&quot;local&quot;" class="bi bi-geo-fill localIcon"></i>
-            {{stream.name}} ({{stream.type}})
+            {{stream.name}} ({{stream.constant ? 'const ' : ''}}{{stream.type}})
           </td>
             <td *ngFor="let value of stream.instantValues" [ngSwitch]="stream.type">
             <input class="checkbox" *ngSwitchCase="&quot;bool&quot;"
-              (change)="checkboxChanged(component, stream, value, $event)" type="checkbox" [checked]="value[1]">
-            <button class="button array-view" *ngSwitchCase="&quot;array&quot;" [disabled]="!showViewArrayButton(stream)" (click)="openArrayEditor(stream, value)">
+              (change)="checkboxChanged(component, stream, value, $event)" type="checkbox" [checked]="value[1]"
+              [disabled]="isDisabled(component, stream, value)">
+            <button class="button array-view" *ngSwitchCase="&quot;array&quot;" [disabled]="!showViewArrayButton(stream)" (click)="openArrayEditor(component, stream, value)">
               Array
             </button>
-            <input class="textbox" *ngSwitchDefault [disabled]="isDisabled(component, stream)" type="text"
-              (change)="inputChanged(stream.type, value, $event)" [attr.value]="valueToString(value[1])">
+            <input class="textbox" *ngSwitchDefault [disabled]="isDisabled(component, stream, value)" type="text"
+              (change)="inputChanged(component, stream, value, $event)" [attr.value]="valueToString(value[1])">
             </td>
         </tr>
       </tbody>
@@ -67,14 +68,14 @@
               [attr.value]="getArrayValue(row, col)"
               (change)="arrayValueChanged($event, row, col)"
               class="array-input"
-              [disabled]="currentStream?.class === 'output'"
+              [disabled]="arrayEditorReadOnly"
             />
             <input *ngIf="currentStream?.typeInfo?.baseType === 'bool'"
               type="checkbox"
-              [attr.checked]="getArrayValue(row, col)"
+              [checked]="getArrayValue(row, col)"
               (change)="arrayValueChanged($event, row, col)"
               class="array-checkbox"
-              [disabled]="currentStream?.class === 'output'"
+              [disabled]="arrayEditorReadOnly"
             />
           </td>
         </tr>
@@ -83,9 +84,9 @@
   </div>
             
       <div class="array-editor-actions">
-        <button class="button"  *ngIf="currentStream?.class !== 'output'" (click)="saveArray()">Save</button>
-        <button class="button"  *ngIf="currentStream?.class !== 'output'" (click)="closeArrayEditor()">Cancel</button>
-        <button class="button"  *ngIf="currentStream?.class === 'output'" (click)="closeArrayEditor()">Close</button>
+        <button class="button"  *ngIf="!arrayEditorReadOnly" (click)="saveArray()">Save</button>
+        <button class="button"  *ngIf="!arrayEditorReadOnly" (click)="closeArrayEditor()">Cancel</button>
+        <button class="button"  *ngIf="arrayEditorReadOnly" (click)="closeArrayEditor()">Close</button>
       </div>
     </div>
   </div>

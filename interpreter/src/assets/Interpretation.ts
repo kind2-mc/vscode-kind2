@@ -13,6 +13,8 @@ export type Stream = {
     type: string,
     typeInfo: any,
     class: string,
+    // Set by Kind 2 for `const` inputs: their value is the same at every step
+    constant?: boolean,
     //instantValues: StreamValue[time][?]
     instantValues: StreamValue[][]
 }
