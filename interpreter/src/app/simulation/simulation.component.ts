@@ -96,22 +96,24 @@ export class SimulationComponent implements OnInit {
 
   public isDisabled(component: Interpretation, stream: Stream, value?: StreamValue[]): boolean {
     return this.hasND() || component !== this._components[0] || stream.class !== "input"
-      || (value !== undefined && this.isLockedStep(stream, value));
+      || (value !== undefined && this.isLockedStep(component, stream, value));
   }
 
   // A `const` input of the main node: only its first step can be edited.
-  public isConstantInput(stream: Stream): boolean {
-    return stream.class === "input" && stream.constant === true;
+  // Kind 2 also flags `const` streams of subnodes, but those are never
+  // editable, so they are not treated as constant inputs here.
+  public isConstantInput(component: Interpretation, stream: Stream): boolean {
+    return component === this._components[0] && stream.class === "input" && stream.constant === true;
   }
 
   // True for every step of a constant input except the first.
-  public isLockedStep(stream: Stream, value: StreamValue[]): boolean {
-    return this.isConstantInput(stream) && value !== stream.instantValues[0];
+  public isLockedStep(component: Interpretation, stream: Stream, value: StreamValue[]): boolean {
+    return this.isConstantInput(component, stream) && value !== stream.instantValues[0];
   }
 
   // Copy the first step's value of a constant input to all its other steps.
-  private propagateConstant(stream: Stream): void {
-    if (!this.isConstantInput(stream) || stream.instantValues.length === 0) {
+  private propagateConstant(component: Interpretation, stream: Stream): void {
+    if (!this.isConstantInput(component, stream) || stream.instantValues.length === 0) {
       return;
     }
     const first = stream.instantValues[0][1];
@@ -217,7 +219,7 @@ export class SimulationComponent implements OnInit {
               case "array":
               case "subrange": {
                 // New steps of a constant input take the value of its first step
-                const newValue = this.isConstantInput(stream) && i > 0
+                const newValue = this.isConstantInput(this._components[0], stream) && i > 0
                   ? structuredClone(stream.instantValues[0][1])
                   : this.defaultValueFor(stream.type, stream.typeInfo);
                 stream.instantValues.push([i, newValue]);
@@ -391,13 +393,17 @@ export class SimulationComponent implements OnInit {
 
     }
   }
-  // The array editor shows values without allowing edits: outputs, and the
-  // later steps of a constant input.
+  // The array editor shows values without allowing edits wherever the
+  // simulation table would not allow them (see isDisabled): outputs, locals,
+  // subnode streams, nondeterministic systems, and the later steps of a
+  // constant input.
   public arrayEditorReadOnly: boolean = false;
+  private currentComponent: Interpretation | null = null;
 
-  public openArrayEditor(stream: Stream, values: StreamValue[]): void {
+  public openArrayEditor(component: Interpretation, stream: Stream, values: StreamValue[]): void {
+    this.currentComponent = component;
     this.currentStream = stream;
-    this.arrayEditorReadOnly = stream.class === "output" || this.isLockedStep(stream, values);
+    this.arrayEditorReadOnly = this.isDisabled(component, stream, values);
 
 
     if(values[1] !== undefined){
