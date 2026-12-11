@@ -670,18 +670,23 @@
     "vscode-ws-jsonrpc": "^3.5.0"
   },
   "devDependencies": {
-    "@types/glob": "^7.2.0",
     "@types/mocha": "^10.0.10",
     "@types/node": "^22.15.24",
     "@types/vscode": "^1.67.0",
-    "@typescript-eslint/parser": "^5.30.0",
     "@vscode/test-electron": "^2.1.5",
     "@vscode/test-web": "^0.0.81",
     "@vscode/vsce": "^3.4.2",
     "esbuild": "^0.25.12",
-    "eslint": "^8.18.0",
+    "glob": "^14.0.9",
     "js-yaml": "^4.1.0",
     "mocha": "^12.0.0",
     "typescript": "^4.7.4"
+  },
+  "overrides": {
+    "cheerio-select": {
+      "css-what": "^8.1.0"
+    },
+    "glob@<14.0.6": "^14.0.6",
+    "minimatch@>=7.4.0 <11.0.8": "^11.0.8"
   }
 }
