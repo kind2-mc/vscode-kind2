@@ -28,12 +28,12 @@
             <td *ngFor="let value of stream.instantValues" [ngSwitch]="stream.type">
             <input class="checkbox" *ngSwitchCase="&quot;bool&quot;"
               (change)="checkboxChanged(component, stream, value, $event)" type="checkbox" [checked]="value[1]"
-              [disabled]="isLockedStep(stream, value)">
-            <button class="button array-view" *ngSwitchCase="&quot;array&quot;" [disabled]="!showViewArrayButton(stream)" (click)="openArrayEditor(stream, value)">
+              [disabled]="isDisabled(component, stream, value)">
+            <button class="button array-view" *ngSwitchCase="&quot;array&quot;" [disabled]="!showViewArrayButton(stream)" (click)="openArrayEditor(component, stream, value)">
               Array
             </button>
             <input class="textbox" *ngSwitchDefault [disabled]="isDisabled(component, stream, value)" type="text"
-              (change)="inputChanged(stream, value, $event)" [attr.value]="valueToString(value[1])">
+              (change)="inputChanged(component, stream, value, $event)" [attr.value]="valueToString(value[1])">
             </td>
         </tr>
       </tbody>
@@ -72,7 +72,7 @@
             />
             <input *ngIf="currentStream?.typeInfo?.baseType === 'bool'"
               type="checkbox"
-              [attr.checked]="getArrayValue(row, col)"
+              [checked]="getArrayValue(row, col)"
               (change)="arrayValueChanged($event, row, col)"
               class="array-checkbox"
               [disabled]="arrayEditorReadOnly"
