@@ -146,7 +146,7 @@ export class SimulationComponent implements OnInit {
       }
     } else {
       value[1] = (event.target as HTMLInputElement).checked;
-      this.propagateConstant(stream);
+      this.propagateConstant(component, stream);
     }
   }
   public getValueFromString(val: string, type: string): StreamValue {
@@ -176,7 +176,7 @@ export class SimulationComponent implements OnInit {
         return -1;
     }
   }
-  public inputChanged(stream: Stream, value: (StreamValue)[], event: Event): void {
+  public inputChanged(component: Interpretation, stream: Stream, value: (StreamValue)[], event: Event): void {
      const type = stream.type;
      switch (type) {
       case "bool":
@@ -192,7 +192,7 @@ export class SimulationComponent implements OnInit {
       default:
         console.error("Unknown type: " + type);
     }
-    this.propagateConstant(stream);
+    this.propagateConstant(component, stream);
   }
 
   public columnsChangedEvent(event: Event): void {
@@ -313,7 +313,7 @@ export class SimulationComponent implements OnInit {
             }
             subObj = subObj[name];
           }
-          subObj[path[path.length - 1]] = stream.instantValues[i][1];
+          subObj[path[path.length - 1]] = this.valueToJSON(stream.instantValues[i][1]);
         }  else {
           object[stream.name] = this.valueToJSON(stream.instantValues[i][1]);
         }
@@ -330,8 +330,9 @@ export class SimulationComponent implements OnInit {
     if (value.num !== undefined && value.den !== undefined) {
       return value.num.toString() + "/" + value.den.toString();
     }
+    // Convert elements too, so rationals inside arrays are sent as "num/den"
     if(Array.isArray(value)) {
-      return value;
+      return value.map(v => this.valueToJSON(v));
     }
     if(typeof value === "boolean") {
       return value;
@@ -377,7 +378,7 @@ export class SimulationComponent implements OnInit {
   }
   public getValueFromEvent(event: Event): string {
     if(this.currentStream?.typeInfo.baseType === 'bool') {
-      return (event.target as HTMLInputElement).checked ? "false" : "true";
+      return (event.target as HTMLInputElement).checked ? "true" : "false";
     }
     return (event.target as HTMLInputElement).value;
   }
@@ -428,6 +429,7 @@ export class SimulationComponent implements OnInit {
   public closeArrayEditor(): void {
     this.showArrayEditor = false;
     this.arrayEditorReadOnly = false;
+    this.currentComponent = null;
     this.currentStream = null;
     this.arrayValues = [];
     this.unsavedValues = [];
@@ -449,8 +451,8 @@ export class SimulationComponent implements OnInit {
       });
     }
 
-    if (this.currentStream !== null) {
-      this.propagateConstant(this.currentStream);
+    if (this.currentComponent !== null && this.currentStream !== null) {
+      this.propagateConstant(this.currentComponent, this.currentStream);
     }
     this.closeArrayEditor();
   }
