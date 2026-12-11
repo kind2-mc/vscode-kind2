@@ -188,6 +188,7 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
     }
   }
   public getTreeItem(element: TreeNode): TreeItem | Thenable<TreeItem> {
+    console.log("Getting tree item for element " + " of type: " + element.constructor.name);
     let item: TreeItem;
     if (element instanceof File) {
       return this.makeFileTreeItem(element);
