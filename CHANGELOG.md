@@ -1,3 +1,15 @@
+### Version 0.16.0
+- Add native Windows support (WSL is no longer required or supported)
+- Add support for Java 8+ (previously 11+)
+- Add support for lemmas, and the `rec` and `decreases` keywords
+- Add syntax highlighting for `match` blocks
+- Add syntax highlighting for datatype declarations and match expressions
+- Add support for incremental results
+- Support for constant streams in simulator
+- Update Kind 2 to version 4.0.0
+- Update Z3 to version 5.1.0
+- Update language-server version to 0.11.0
+
 ### Version 0.15.2 (pre-release)
 - Downscale extension icon to meet Marketplace size limit
 
