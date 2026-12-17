@@ -194,13 +194,10 @@ export class Component {
     return properties;
   }
   get state(): State[] {
-    console.log("Getting state for component " + this.name);
      if (this._hasRunningAnalysis) {
-      console.log("Component " + this.name + " has a running analysis. Returning state: running");
       return ["running"];
     }
     if (this._analyses.length == 0) {
-      console.log("Component " + this.name + " has no analyses. Returning state: " + this._state);
       return this._state;
     }
     // The answer for a property is the
@@ -210,7 +207,6 @@ export class Component {
     var ret : State[] = [];
     for (const analysis of this._analyses) {
       for (const property of analysis.properties) {
-        console.log("Component " + this.name + " has property " + property.name + " with state " + property.state);
         latestStates.set(property.name, property.state);
       }
       // "Trivial" type declaration realizability checks give a question mark
@@ -237,7 +233,6 @@ export class Component {
       }
     }
     if (ret.length !== 0) {
-      console.log("Component " + this.name + " has realizability results: " + ret.join(", "));
       return ret;
     }
     let passedProperties = new Set<string>();
@@ -251,7 +246,6 @@ export class Component {
       if (state === "errored") { erroredProperties.add(name); }
     }
     if (erroredProperties.size !== 0) {
-      console.log("Component " + this.name + " has errored properties: " + Array.from(erroredProperties).join(", "));
       return ["errored"];
     }
     if (failedProperties.size !== 0) {
@@ -271,7 +265,6 @@ export class Component {
         return ["passed"];
       }
     }
-    console.log("Component " + this.name + " has no properties and no analyses. Returning unknown state.");
     return ["unknown"];
   }
   containsUnrealizable() {

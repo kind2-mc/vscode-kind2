@@ -549,7 +549,6 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
         console.log("Check has been cancelled for " + mainComponent + "(state:" + mainComponent.state + ")")
       } else {
         window.showErrorMessage(reason.message);
-        console.log("Check has failed for " + mainComponent + "(state:" + mainComponent.state + ") because " + reason.message + reason);
         mainComponent.analyses = [];
         mainComponent.state = ["errored"];
       }
@@ -670,7 +669,6 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
 
   // Handle a single update from the LSP about a running check.
   public async handleCheck(uri: string, name: string, values: string[]) {
-    console.log("Received check results for " + name + " in " + uri);
     let mainComponent = this.findMainComponent(uri, name);
     if(!this._runningChecks.has(mainComponent)) return;
     console.log("Main component is:" + mainComponent);
@@ -784,7 +782,6 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
   }
   // Finish a running check
   public async checkComplete(uri: string, name: string){
-    console.log("Check complete for " + name + " in " + uri);
     let mainComponent = this.findMainComponent(uri, name);
     mainComponent.hasRunningAnalysis = false;
     this._runningChecks.delete(mainComponent);
