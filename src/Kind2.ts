@@ -17,9 +17,9 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
   // Internal flag: hide a file's code lenses and gutter decorations as soon as
   // it is edited.
   public static invalidateDecorationsOnEdit = true;
-  // Internal flag: an edit stops the running checks it makes out of date. Outside safe mode, each cancelled check currently
-  // leaves 2 solver processes behind (a Kind 2 bug), hence the switch.
-  public static cancelChecksOnEdit = false;
+  // Internal flag: an edit stops the running checks it makes out of date. 
+  // This can be disabled in the event that Kind 2 is leaving stray processes when cancelled.
+  public static cancelChecksOnEdit = true;
 
   private _fileMap: Map<String, Set<String>>;
   private _files: File[];
