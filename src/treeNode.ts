@@ -179,6 +179,12 @@ export class Component {
     for (const entry of failedProperties) {
       properties.push(entry[1]);
     }
+    for (const entry of reachableProperties) {
+      properties.push(entry[1]);
+    }
+    for (const entry of unreachableProperties) {
+      properties.push(entry[1]);
+    }
     for (const entry of unknownProperties) {
       properties.push(entry[1]);
     }
