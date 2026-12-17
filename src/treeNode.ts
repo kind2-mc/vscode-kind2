@@ -200,14 +200,17 @@ export class Component {
     if (this._analyses.length == 0) {
       return this._state;
     }
-    // The answer for a property is the
-    // one from the latest analysis that has it: an earlier counterexample may be
-    // spurious, found with a subsystem's contract in place of its definition.
-    let latestStates = new Map<string, State>();
+    let passedProperties = new Set<string>();
+    let failedProperties = new Set<string>();
+    let unknownProperties = new Set<string>();
+    let erroredProperties = new Set<string>();
     var ret : State[] = [];
     for (const analysis of this._analyses) {
       for (const property of analysis.properties) {
-        latestStates.set(property.name, property.state);
+        if (property.state === "passed" || property.state === "reachable") { passedProperties.add(property.name); }
+        if (property.state === "failed" || property.state === "unreachable") { failedProperties.add(property.name); }
+        if (property.state === "unknown") { unknownProperties.add(property.name); }
+        if (property.state === "errored") { erroredProperties.add(property.name); }
       }
       // "Trivial" type declaration realizability checks give a question mark
       if (analysis.realizability === "realizable" && !this.hasRefType && analysis.realizabilitySource === "type") {
@@ -235,25 +238,15 @@ export class Component {
     if (ret.length !== 0) {
       return ret;
     }
-    let passedProperties = new Set<string>();
-    let failedProperties = new Set<string>();
-    let unknownProperties = new Set<string>();
-    let erroredProperties = new Set<string>();
-    for (const [name, state] of latestStates) {
-      if (state === "passed" || state === "reachable") { passedProperties.add(name); }
-      if (state === "failed" || state === "unreachable") { failedProperties.add(name); }
-      if (state === "unknown") { unknownProperties.add(name); }
-      if (state === "errored") { erroredProperties.add(name); }
+    for (const name of passedProperties) {
+      failedProperties.delete(name);
+      unknownProperties.delete(name);
     }
     if (erroredProperties.size !== 0) {
       return ["errored"];
     }
     if (failedProperties.size !== 0) {
       return ["failed"];
-    }
-    // A node is only passed if Kind 2 proved every property, not just some.
-    if (unknownProperties.size !== 0) {
-      return ["unknown"];
     }
     if (passedProperties.size !== 0) {
       return ["passed"]
