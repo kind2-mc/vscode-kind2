@@ -524,8 +524,20 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
     if (node instanceof Analysis) {
       return;
     }
+    const uri = Uri.parse(node.uri, true);
+    // An edited file's nodes and properties keep their lines from before the
+    // edit until it is parsed again, like its hidden code lenses, so open the
+    // file without moving to a line that may no longer be theirs.
+    if (this._staleUris.has(uri.toString())) {
+      await window.showTextDocument(uri);
+      const name = uri.path.split("/").pop();
+      window.showInformationMessage(workspace.getConfiguration("kind2").get<boolean>("parse_on_save")
+        ? `Kind 2: positions in ${name} are out of date until you save it.`
+        : `Kind 2: positions in ${name} are out of date until it is parsed again.`);
+      return;
+    }
     let range = new Range(node.line, 0, node.line, 0);
-    await window.showTextDocument(Uri.parse(node.uri, true), { selection: range });
+    await window.showTextDocument(uri, { selection: range });
   }
 
   // Analysis launch is from one central method, the analysis 
