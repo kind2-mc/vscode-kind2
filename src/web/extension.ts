@@ -166,7 +166,7 @@ export async function activate(context: vscode.ExtensionContext) {
   client.onNotification("kind2/realizabilityResultUpdate", (uri: string, name:string, values: string[]) => kind2.handleRealizability(uri, name, values));
   client.onNotification("kind2/realizabilityComplete", (uri: string, name:string, values: string[]) => kind2.realizabilityComplete(uri, name));
 
-  client.onNotification("kind2/updateComponents", (uri: string) => kind2.updateComponents(uri));
+  client.onNotification("kind2/updateComponents", (uri: string, version?: number | null) => kind2.updateComponents(uri, version));
   client.onRequest("kind2/getDefaultKind2Path", () => kind2.getDefaultKind2Path());
   client.onRequest("kind2/getDefaultZ3Path", () => kind2.getDefaultZ3Path());
 }

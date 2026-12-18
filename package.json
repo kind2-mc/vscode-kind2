@@ -450,6 +450,14 @@
           "order": 0,
           "description": "Bottom-up analysis of each node."
         },
+        "kind2.parse_on_save": {
+          "title": "Parse on Save",
+          "scope": "machine-overridable",
+          "type": "boolean",
+          "default": false,
+          "order": 0,
+          "description": "Re-parse a Lustre file (diagnostics and code lenses) only when it is saved, instead of after each pause in typing."
+        },
         "kind2.slice_nodes": {
           "title": "Slice Nodes",
           "scope": "machine-overridable",
