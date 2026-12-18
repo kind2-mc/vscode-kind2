@@ -17,9 +17,6 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
   // Internal flag: hide a file's code lenses and gutter decorations as soon as
   // it is edited.
   public static invalidateDecorationsOnEdit = true;
-  // Internal flag: an edit stops the running checks it makes out of date. 
-  // This can be disabled in the event that Kind 2 is leaving stray processes when cancelled.
-  public static cancelChecksOnEdit = true;
 
   private _fileMap: Map<String, Set<String>>;
   private _files: File[];
@@ -33,10 +30,6 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
   private readonly _editCounts = new Map<string, number>();
   // The latest components request for each file (as Uri.toString()): only its response is applied.
   private readonly _componentRequests = new Map<string, number>();
-  // The analysis request in flight for each node, keyed by file and node name (the
-  // server's notifications carry only those, so they can't tell two runs of a node
-  // apart). A new run of the node waits for it to settle.
-  private readonly _analysisRequests = new Map<string, Promise<void>>();
 
   private getStateIconUri(state: State): Uri {
     const iconPath = statePath(state).split("/");
@@ -303,18 +296,13 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
     return element.parent;
   }
 
-  // Hides the code lenses and decorations of an edited file until its new components arrive,
-  // and stops the checks the edit makes out of date.
+  // Hides the code lenses and decorations of an edited file until its new components arrive.
   private invalidateDecorations(event: TextDocumentChangeEvent): void {
     if (event.contentChanges.length === 0) {
       return;
     }
     const uri = event.document.uri.toString();
     this._editCounts.set(uri, this.editCount(uri) + 1);
-    // On every edit, not just the first: a check can be started from the tree view while results are hidden.
-    if (Kind2.cancelChecksOnEdit) {
-      this.cancelChecksAffectedBy(uri);
-    }
     if (!Kind2.invalidateDecorationsOnEdit || this._staleUris.has(uri) || !this._files.some(f => Uri.parse(f.uri).toString() === uri)) {
       return;
     }
@@ -325,29 +313,6 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
 
   private editCount(uri: string): number {
     return this._editCounts.get(Uri.parse(uri).toString()) ?? 0;
-  }
-
-  // Cancels the running checks of components in the given file, and of components
-  // in files that include it, since their results describe the text from before the edit.
-  // Each run is stopped here rather than when the server answers the cancellation:
-  // results and completions it sent before then would otherwise still be applied.
-  private cancelChecksAffectedBy(uri: string): void {
-    const stopped: Component[] = [];
-    for (const [component, tokenSource] of this._runningChecks) {
-      const included = this._fileMap.get(component.uri) ?? new Set<String>();
-      if (Uri.parse(component.uri).toString() === uri
-          || Array.from(included).some(file => Uri.parse(file.toString()).toString() === uri)) {
-        tokenSource.cancel();
-        this._runningChecks.delete(component);
-        component.analyses = [];
-        component.state = ["stopped"];
-        component.hasRunningAnalysis = false;
-        stopped.push(component);
-      }
-    }
-    if (stopped.length !== 0) {
-      this.updateAllComponents(stopped);
-    }
   }
 
   public updateDecorations(): void {
@@ -510,8 +475,10 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
     } else if (components.length !== 0) {
       this._staleUris.delete(key);
     }
-    // This is now a main file. Its dependencies are replaced only now, so an
-    // edit to one of them while the request was pending still cancelled its checks.
+    // This is now a main file. Its dependencies are replaced only now: check
+    // results that arrive while the request is pending still find the nodes of
+    // its included files, and a failed or out-of-date request leaves them as
+    // they were.
     const fileSet = new Set<String>();
     this._fileMap.set(uri, fileSet);
     for (let component of components) {
@@ -570,61 +537,27 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
   // Analysis launch is from one central method, the analysis 
   // launched is determined by the parameter 'analysisType'.
   public async startAnalysis(mainComponent: Component, analysisType: AnalysisType): Promise<void> {
-    const key = mainComponent.uri + "\n" + mainComponent.name;
-    // A run stopped by an edit is dropped locally right away, so the node can be
-    // started again before the server has answered the cancellation. Wait for
-    // that answer first: until then, the old run's notifications could be taken
-    // for the new run's.
-    let previous = this._analysisRequests.get(key);
-    while (previous) {
-      await previous;
-      if (this._runningChecks.has(mainComponent)) {
-        // Another start got in while this one was waiting.
-        return;
-      }
-      previous = this._analysisRequests.get(key);
-    }
-    mainComponent.analyses = [];
+     mainComponent.analyses = [];
     mainComponent.state = ["running"];
     this.updateAllComponents([mainComponent]);
     let tokenSource = new CancellationTokenSource();
     mainComponent.hasRunningAnalysis = true;
     this._runningChecks.set(mainComponent, tokenSource);
-    // Whether this run is still the node's current one: an edit or a
-    // completion notification may have ended it before the request settles.
-    const isCurrent = () => this._runningChecks.get(mainComponent) === tokenSource;
-    const request = this.sendKind2Request(`kind2/${analysisType}`, mainComponent.uri, mainComponent.name, mainComponent.kind, tokenSource.token).then(() => {
-      if (isCurrent()) {
-        this._runningChecks.delete(mainComponent);
-        mainComponent.hasRunningAnalysis = false;
-        this.updateAllComponents([mainComponent]);
-      }
-    }, reason => {
-      // A run an edit already stopped is shown as stopped; its error, or the
-      // server's answer to the cancellation, is about text that no longer exists.
-      if (!isCurrent()) {
-        return;
-      }
-      this._runningChecks.delete(mainComponent);
-      mainComponent.analyses = [];
+    await this.sendKind2Request(`kind2/${analysisType}`, mainComponent.uri, mainComponent.name, mainComponent.kind, tokenSource.token).catch(reason => {
       if (reason.message.includes("cancelled")) {
+        this._runningChecks.delete(mainComponent);
+        mainComponent.analyses = [];
         mainComponent.state = ["stopped"];
         console.log("Check has been cancelled for " + mainComponent + "(state:" + mainComponent.state + ")")
       } else {
         window.showErrorMessage(reason.message);
+        mainComponent.analyses = [];
         mainComponent.state = ["errored"];
       }
-      // A cancelled or failed analysis gets no completion notification to
-      // refresh the node, which would keep its running icon.
-      mainComponent.hasRunningAnalysis = false;
-      this.updateAllComponents([mainComponent]);
-    }).finally(() => {
-      if (this._analysisRequests.get(key) === request) {
-        this._analysisRequests.delete(key);
-      }
+    }).finally(() =>{
+        mainComponent.hasRunningAnalysis = false;
+        this.updateAllComponents([]);
     });
-    this._analysisRequests.set(key, request);
-    await request;
   }
 
   // This method is used to find a component by name in a set of files. 
@@ -731,8 +664,6 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
 
   public minimalCutSetComplete(uri: string, name: string){
     let mainComponent = this.findMainComponent(uri, name);
-    // Ignore a completion that arrives after the run was cancelled.
-    if(!this._runningChecks.has(mainComponent)) return;
     mainComponent.hasRunningAnalysis = false;
     this._runningChecks.delete(mainComponent);
     this.updateAllComponents([mainComponent]);
@@ -854,9 +785,6 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
   // Finish a running check
   public async checkComplete(uri: string, name: string){
     let mainComponent = this.findMainComponent(uri, name);
-    // Ignore a completion that arrives after the run was cancelled: it would
-    // mark the stopped node, whose analyses were cleared, as passed.
-    if(!this._runningChecks.has(mainComponent)) return;
     mainComponent.hasRunningAnalysis = false;
     this._runningChecks.delete(mainComponent);
     if (mainComponent.analyses.length == 0) {
@@ -926,11 +854,6 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
 
   public realizabilityComplete(uri: string, name: string){
     let mainComponent = this.findMainComponent(uri, name);
-    // Ignore a completion that arrives after the run was cancelled.
-    if(!this._runningChecks.has(mainComponent)) return;
-    // The run is over, so a later edit must not stop it.
-    mainComponent.hasRunningAnalysis = false;
-    this._runningChecks.delete(mainComponent);
       if (mainComponent.state.length > 0 && mainComponent.state[0] === "running") {
       mainComponent.state = ["passed"];
     }
