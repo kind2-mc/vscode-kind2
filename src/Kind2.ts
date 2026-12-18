@@ -31,6 +31,8 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
   private readonly _staleUris = new Set<string>();
   // How many edits each file has had (as Uri.toString()), so a components response can tell whether the file changed while it was pending.
   private readonly _editCounts = new Map<string, number>();
+  // The latest components request for each file (as Uri.toString()): only its response is applied.
+  private readonly _componentRequests = new Map<string, number>();
 
   private getStateIconUri(state: State): Uri {
     const iconPath = statePath(state).split("/");
@@ -448,10 +450,16 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
     }
   }
 
-  public async updateComponents(uri: string): Promise<void> {
+  // parsedVersion: the version of the document the server parsed (protocol version 2), if known.
+  public async updateComponents(uri: string, parsedVersion?: number | null): Promise<void> {
     // Do not cancel running checks here, since every incremental
     // update would cancel the check early
-    // An edit made while the request is pending makes its response out of date.
+    const key = Uri.parse(uri).toString();
+    // Only the latest request's response is applied: an older one coming back
+    // later would replace newer components.
+    const request = (this._componentRequests.get(key) ?? 0) + 1;
+    this._componentRequests.set(key, request);
+    // Without a parsed version, an edit made while the request is pending makes its response out of date.
     const editCount = this.editCount(uri);
     let getComponentsFailed = false;
     const components: any[] = await this.sendKind2Request("kind2/getComponents", uri).then(values => {
@@ -461,10 +469,14 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
       getComponentsFailed = true;
       return [];
     });
-    if (getComponentsFailed) {
-      // Leave the tree untouched on a transient failure.
+    if (getComponentsFailed || this._componentRequests.get(key) !== request) {
+      // Leave the tree untouched on a transient failure, or for a newer request.
       return;
     }
+    // Whether the components match the text in the editor.
+    const current = parsedVersion != null
+      ? parsedVersion === workspace.textDocuments.find(document => document.uri.toString() === key)?.version
+      : this.editCount(uri) === editCount;
     // Remove this file, if we need to replace its components.
     let mainFile = this._files.find(f => f.uri === uri);
     let newFiles: File[] = [];
@@ -473,11 +485,17 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
       mainFile.components = []
       newFiles.push(mainFile);
     }
-    // Only new components make the file's results current again. With none,
-    // as after a parse error, the old ones are kept, at lines from before the edit.
-    // Nor do components that predate an edit made while they were requested.
-    if (components.length !== 0 && this.editCount(uri) === editCount) {
-      this._staleUris.delete(Uri.parse(uri).toString());
+    // Components of older text (the file was edited since that parse) still
+    // update the tree, but their code lenses and decorations stay hidden until
+    // current ones arrive. Only new components make the file's results current
+    // again. With none, as after a parse error, the old ones are kept, at lines
+    // from before the edit.
+    if (!current) {
+      if (Kind2.invalidateDecorationsOnEdit) {
+        this._staleUris.add(key);
+      }
+    } else if (components.length !== 0) {
+      this._staleUris.delete(key);
     }
     // This is now a main file. Its dependencies are replaced only now, so an
     // edit to one of them while the request was pending still cancelled its checks.
