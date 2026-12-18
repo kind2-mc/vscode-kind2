@@ -324,16 +324,25 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
   }
 
   // Cancels the running checks of components in the given file, and of components
-  // in files that include it. Their results describe the text from before the edit,
-  // and once the new components arrive they are dropped anyway (handleCheck only
-  // accepts results for the component objects the check was started on).
+  // in files that include it, since their results describe the text from before the edit.
+  // Each run is stopped here rather than when the server answers the cancellation:
+  // results and completions it sent before then would otherwise still be applied.
   private cancelChecksAffectedBy(uri: string): void {
+    const stopped: Component[] = [];
     for (const [component, tokenSource] of this._runningChecks) {
       const included = this._fileMap.get(component.uri) ?? new Set<String>();
       if (Uri.parse(component.uri).toString() === uri
           || Array.from(included).some(file => Uri.parse(file.toString()).toString() === uri)) {
         tokenSource.cancel();
+        this._runningChecks.delete(component);
+        component.analyses = [];
+        component.state = ["stopped"];
+        component.hasRunningAnalysis = false;
+        stopped.push(component);
       }
+    }
+    if (stopped.length !== 0) {
+      this.updateAllComponents(stopped);
     }
   }
 
@@ -570,6 +579,7 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
         mainComponent.state = ["stopped"];
         console.log("Check has been cancelled for " + mainComponent + "(state:" + mainComponent.state + ")")
       } else {
+        this._runningChecks.delete(mainComponent);
         window.showErrorMessage(reason.message);
         mainComponent.analyses = [];
         mainComponent.state = ["errored"];
@@ -686,6 +696,8 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
 
   public minimalCutSetComplete(uri: string, name: string){
     let mainComponent = this.findMainComponent(uri, name);
+    // Ignore a completion that arrives after the run was cancelled.
+    if(!this._runningChecks.has(mainComponent)) return;
     mainComponent.hasRunningAnalysis = false;
     this._runningChecks.delete(mainComponent);
     this.updateAllComponents([mainComponent]);
@@ -807,6 +819,9 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
   // Finish a running check
   public async checkComplete(uri: string, name: string){
     let mainComponent = this.findMainComponent(uri, name);
+    // Ignore a completion that arrives after the run was cancelled: it would
+    // mark the stopped node, whose analyses were cleared, as passed.
+    if(!this._runningChecks.has(mainComponent)) return;
     mainComponent.hasRunningAnalysis = false;
     this._runningChecks.delete(mainComponent);
     if (mainComponent.analyses.length == 0) {
@@ -876,6 +891,11 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
 
   public realizabilityComplete(uri: string, name: string){
     let mainComponent = this.findMainComponent(uri, name);
+    // Ignore a completion that arrives after the run was cancelled.
+    if(!this._runningChecks.has(mainComponent)) return;
+    // The run is over, so a later edit must not stop it.
+    mainComponent.hasRunningAnalysis = false;
+    this._runningChecks.delete(mainComponent);
       if (mainComponent.state.length > 0 && mainComponent.state[0] === "running") {
       mainComponent.state = ["passed"];
     }
