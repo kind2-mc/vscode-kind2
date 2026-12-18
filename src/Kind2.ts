@@ -26,8 +26,6 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
   private readonly _decorationTypeMap: Map<State, TextEditorDecorationType>;
   // Files edited since their components last arrived (as Uri.toString()); their code lenses and decorations are hidden.
   private readonly _staleUris = new Set<string>();
-  // How many edits each file has had (as Uri.toString()), so a components response can tell whether the file changed while it was pending.
-  private readonly _editCounts = new Map<string, number>();
   // The latest components request for each file (as Uri.toString()): only its response is applied.
   private readonly _componentRequests = new Map<string, number>();
 
@@ -302,17 +300,12 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
       return;
     }
     const uri = event.document.uri.toString();
-    this._editCounts.set(uri, this.editCount(uri) + 1);
     if (!Kind2.invalidateDecorationsOnEdit || this._staleUris.has(uri) || !this._files.some(f => Uri.parse(f.uri).toString() === uri)) {
       return;
     }
     this._staleUris.add(uri);
     this._codeLensesChanged.fire();
     this.updateDecorations();
-  }
-
-  private editCount(uri: string): number {
-    return this._editCounts.get(Uri.parse(uri).toString()) ?? 0;
   }
 
   public updateDecorations(): void {
@@ -437,8 +430,6 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
     // later would replace newer components.
     const request = (this._componentRequests.get(key) ?? 0) + 1;
     this._componentRequests.set(key, request);
-    // Without a parsed version, an edit made while the request is pending makes its response out of date.
-    const editCount = this.editCount(uri);
     let getComponentsFailed = false;
     const components: any[] = await this.sendKind2Request("kind2/getComponents", uri).then(values => {
       return (values as string[]).map(value => JSON.parse(value));
@@ -451,10 +442,13 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
       // Leave the tree untouched on a transient failure, or for a newer request.
       return;
     }
-    // Whether the components match the text in the editor.
+    // Whether the components match the text in the editor: only if they come
+    // from a parse of the editor's current version. The server answers from its
+    // cached parse, so whether the file was edited while the request was pending
+    // says nothing about which text that parse read. Without a version (the
+    // server sends none when the file is closed), they are never taken as current.
     const current = parsedVersion != null
-      ? parsedVersion === workspace.textDocuments.find(document => document.uri.toString() === key)?.version
-      : this.editCount(uri) === editCount;
+      && parsedVersion === workspace.textDocuments.find(document => document.uri.toString() === key)?.version;
     // Remove this file, if we need to replace its components.
     let mainFile = this._files.find(f => f.uri === uri);
     let newFiles: File[] = [];
