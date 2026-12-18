@@ -29,6 +29,8 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
   private readonly _decorationTypeMap: Map<State, TextEditorDecorationType>;
   // Files edited since their components last arrived (as Uri.toString()); their code lenses and decorations are hidden.
   private readonly _staleUris = new Set<string>();
+  // How many edits each file has had (as Uri.toString()), so a components response can tell whether the file changed while it was pending.
+  private readonly _editCounts = new Map<string, number>();
 
   private getStateIconUri(state: State): Uri {
     const iconPath = statePath(state).split("/");
@@ -302,6 +304,7 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
       return;
     }
     const uri = event.document.uri.toString();
+    this._editCounts.set(uri, this.editCount(uri) + 1);
     // On every edit, not just the first: a check can be started from the tree view while results are hidden.
     if (Kind2.cancelChecksOnEdit) {
       this.cancelChecksAffectedBy(uri);
@@ -312,6 +315,10 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
     this._staleUris.add(uri);
     this._codeLensesChanged.fire();
     this.updateDecorations();
+  }
+
+  private editCount(uri: string): number {
+    return this._editCounts.get(Uri.parse(uri).toString()) ?? 0;
   }
 
   // Cancels the running checks of components in the given file, and of components
@@ -396,11 +403,13 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
           options.length = 0;
         }
       }
-      let editor = window.visibleTextEditors.find(editor => editor.document.uri.toString() === Uri.parse(uri).toString());
-      for (const state of <State[]>["pending", "running", "passed", "reachable", "failed", "unreachable", "stopped", "unknown", "errored", "realizable", "unrealizable", "inputs realizable", "contract realizable", 
-                                    "inputs unrealizable", "contract unrealizable", "type realizable", "type unrealizable", "conflicting","ivc", 
-                                  "mcs cut", "mcs property"]) {
-        editor?.setDecorations(this._decorationTypeMap.get(state)!, decorations.get(uri)?.get(state)!);
+      // Every editor showing the file, as it can be open in more than one editor group.
+      for (const editor of window.visibleTextEditors.filter(editor => editor.document.uri.toString() === Uri.parse(uri).toString())) {
+        for (const state of <State[]>["pending", "running", "passed", "reachable", "failed", "unreachable", "stopped", "unknown", "errored", "realizable", "unrealizable", "inputs realizable", "contract realizable",
+                                      "inputs unrealizable", "contract unrealizable", "type realizable", "type unrealizable", "conflicting","ivc",
+                                    "mcs cut", "mcs property"]) {
+          editor.setDecorations(this._decorationTypeMap.get(state)!, decorations.get(uri)?.get(state)!);
+        }
       }
     }
   }
@@ -440,11 +449,10 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
   }
 
   public async updateComponents(uri: string): Promise<void> {
-    // Do not cancel running checks here, since every incremental 
-    // update would cancel the check early 
-    // This is now a main file.
-    const previousFileSet = this._fileMap.get(uri);
-    this._fileMap.set(uri, new Set<String>());
+    // Do not cancel running checks here, since every incremental
+    // update would cancel the check early
+    // An edit made while the request is pending makes its response out of date.
+    const editCount = this.editCount(uri);
     let getComponentsFailed = false;
     const components: any[] = await this.sendKind2Request("kind2/getComponents", uri).then(values => {
       return (values as string[]).map(value => JSON.parse(value));
@@ -454,12 +462,7 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
       return [];
     });
     if (getComponentsFailed) {
-      // Restore previous state and leave the tree untouched on a transient failure.
-      if (previousFileSet) {
-        this._fileMap.set(uri, previousFileSet);
-      } else {
-        this._fileMap.delete(uri);
-      }
+      // Leave the tree untouched on a transient failure.
       return;
     }
     // Remove this file, if we need to replace its components.
@@ -472,13 +475,14 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
     }
     // Only new components make the file's results current again. With none,
     // as after a parse error, the old ones are kept, at lines from before the edit.
-    if (components.length !== 0) {
+    // Nor do components that predate an edit made while they were requested.
+    if (components.length !== 0 && this.editCount(uri) === editCount) {
       this._staleUris.delete(Uri.parse(uri).toString());
     }
-    const fileSet = this._fileMap.get(uri);
-    if (!fileSet) {
-      throw new Error("File map does not contain main file: " + uri);
-    }
+    // This is now a main file. Its dependencies are replaced only now, so an
+    // edit to one of them while the request was pending still cancelled its checks.
+    const fileSet = new Set<String>();
+    this._fileMap.set(uri, fileSet);
     for (let component of components) {
       fileSet.add(component.file);
       // Only add components if this is the first time we see their files.
@@ -554,7 +558,9 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
       }
     }).finally(() =>{
         mainComponent.hasRunningAnalysis = false;
-        this.updateAllComponents([]);
+        // Refresh the node too: a cancelled or failed analysis gets no
+        // checkComplete to do it, and would keep its running icon.
+        this.updateAllComponents([mainComponent]);
     });
   }
 
