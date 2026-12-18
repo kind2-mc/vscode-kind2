@@ -33,6 +33,10 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
   private readonly _editCounts = new Map<string, number>();
   // The latest components request for each file (as Uri.toString()): only its response is applied.
   private readonly _componentRequests = new Map<string, number>();
+  // The analysis request in flight for each node, keyed by file and node name (the
+  // server's notifications carry only those, so they can't tell two runs of a node
+  // apart). A new run of the node waits for it to settle.
+  private readonly _analysisRequests = new Map<string, Promise<void>>();
 
   private getStateIconUri(state: State): Uri {
     const iconPath = statePath(state).split("/");
@@ -566,30 +570,61 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
   // Analysis launch is from one central method, the analysis 
   // launched is determined by the parameter 'analysisType'.
   public async startAnalysis(mainComponent: Component, analysisType: AnalysisType): Promise<void> {
-     mainComponent.analyses = [];
+    const key = mainComponent.uri + "\n" + mainComponent.name;
+    // A run stopped by an edit is dropped locally right away, so the node can be
+    // started again before the server has answered the cancellation. Wait for
+    // that answer first: until then, the old run's notifications could be taken
+    // for the new run's.
+    let previous = this._analysisRequests.get(key);
+    while (previous) {
+      await previous;
+      if (this._runningChecks.has(mainComponent)) {
+        // Another start got in while this one was waiting.
+        return;
+      }
+      previous = this._analysisRequests.get(key);
+    }
+    mainComponent.analyses = [];
     mainComponent.state = ["running"];
     this.updateAllComponents([mainComponent]);
     let tokenSource = new CancellationTokenSource();
     mainComponent.hasRunningAnalysis = true;
     this._runningChecks.set(mainComponent, tokenSource);
-    await this.sendKind2Request(`kind2/${analysisType}`, mainComponent.uri, mainComponent.name, mainComponent.kind, tokenSource.token).catch(reason => {
-      if (reason.message.includes("cancelled")) {
+    // Whether this run is still the node's current one: an edit or a
+    // completion notification may have ended it before the request settles.
+    const isCurrent = () => this._runningChecks.get(mainComponent) === tokenSource;
+    const request = this.sendKind2Request(`kind2/${analysisType}`, mainComponent.uri, mainComponent.name, mainComponent.kind, tokenSource.token).then(() => {
+      if (isCurrent()) {
         this._runningChecks.delete(mainComponent);
-        mainComponent.analyses = [];
+        mainComponent.hasRunningAnalysis = false;
+        this.updateAllComponents([mainComponent]);
+      }
+    }, reason => {
+      // A run an edit already stopped is shown as stopped; its error, or the
+      // server's answer to the cancellation, is about text that no longer exists.
+      if (!isCurrent()) {
+        return;
+      }
+      this._runningChecks.delete(mainComponent);
+      mainComponent.analyses = [];
+      if (reason.message.includes("cancelled")) {
         mainComponent.state = ["stopped"];
         console.log("Check has been cancelled for " + mainComponent + "(state:" + mainComponent.state + ")")
       } else {
-        this._runningChecks.delete(mainComponent);
         window.showErrorMessage(reason.message);
-        mainComponent.analyses = [];
         mainComponent.state = ["errored"];
       }
-    }).finally(() =>{
-        mainComponent.hasRunningAnalysis = false;
-        // Refresh the node too: a cancelled or failed analysis gets no
-        // checkComplete to do it, and would keep its running icon.
-        this.updateAllComponents([mainComponent]);
+      // A cancelled or failed analysis gets no completion notification to
+      // refresh the node, which would keep its running icon.
+      mainComponent.hasRunningAnalysis = false;
+      this.updateAllComponents([mainComponent]);
+    }).finally(() => {
+      if (this._analysisRequests.get(key) === request) {
+        this._analysisRequests.delete(key);
+      }
     });
+    this._analysisRequests.set(key, request);
+    await request;
   }
 
   // This method is used to find a component by name in a set of files. 
