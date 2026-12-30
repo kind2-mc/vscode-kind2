@@ -5,7 +5,7 @@
  */
 
 
-import { CancellationToken, CancellationTokenSource, CodeLens, CodeLensProvider, DecorationOptions, Event, EventEmitter, ExtensionContext, Position, ProviderResult, Range, ShellExecution, Task, tasks, TaskScope, TextDocument, TextEditorDecorationType, TreeDataProvider, TreeItem, TreeItemCollapsibleState, TreeView, Uri, window, MarkdownString, workspace } from "vscode";
+import { CancellationToken, CancellationTokenSource, CodeLens, CodeLensProvider, DecorationOptions, Event, EventEmitter, ExtensionContext, Position, ProviderResult, Range, ShellExecution, Task, tasks, TaskScope, TextDocument, TextDocumentChangeEvent, TextEditorDecorationType, TreeDataProvider, TreeItem, TreeItemCollapsibleState, TreeView, Uri, window, MarkdownString, workspace } from "vscode";
 import { BaseLanguageClient } from "vscode-languageclient";
 import { Analysis, Component, File, Property, State, statePath, TreeNode, stateColor, Container } from "./treeNode";
 // Web panel is not yet compatible with web version of Kind 2, so this import is commented out for now
@@ -14,12 +14,20 @@ import { WebPanel } from "./webviewPanel";
 type AnalysisType = "check" | "minimalCutSet" | "realizability"; 
 
 export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
+  // Internal flag: hide a file's code lenses and gutter decorations as soon as
+  // it is edited.
+  public static invalidateDecorationsOnEdit = true;
+
   private _fileMap: Map<String, Set<String>>;
   private _files: File[];
   private _runningChecks: Map<Component, CancellationTokenSource>;
   private readonly _treeDataChanged: EventEmitter<TreeNode | null | undefined>;
   private readonly _codeLensesChanged: EventEmitter<void>;
   private readonly _decorationTypeMap: Map<State, TextEditorDecorationType>;
+  // Files edited since their components last arrived (as Uri.toString()); their code lenses and decorations are hidden.
+  private readonly _staleUris = new Set<string>();
+  // The latest components request for each file (as Uri.toString()): only its response is applied.
+  private readonly _componentRequests = new Map<string, number>();
 
   private getStateIconUri(state: State): Uri {
     const iconPath = statePath(state).split("/");
@@ -34,6 +42,7 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
     this._codeLensesChanged = new EventEmitter<void>();
     this.onDidChangeTreeData = this._treeDataChanged.event;
     this.onDidChangeCodeLenses = this._codeLensesChanged.event;
+    _context.subscriptions.push(workspace.onDidChangeTextDocument(event => this.invalidateDecorations(event)));
     this._decorationTypeMap = new Map<State, TextEditorDecorationType>([
       [ "pending",                window.createTextEditorDecorationType({ gutterIconPath: this.getStateIconUri("pending"),                backgroundColor: stateColor("pending") }) ],
       [ "running",                window.createTextEditorDecorationType({ gutterIconPath: this.getStateIconUri("running"),                backgroundColor: stateColor("running") }) ],
@@ -69,6 +78,9 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
 
   provideCodeLenses(document: TextDocument, _token: CancellationToken): ProviderResult<CodeLens[]> {
     let codeLenses: CodeLens[] = [];
+    if (this._staleUris.has(document.uri.toString())) {
+      return codeLenses;
+    }
     let file = this._files.find(file => Uri.parse(file.uri).toString() === document.uri.toString());    if (file) {
       for (const component of file.components) {
         let range = new Range(component.line, 0, component.line, 0);
@@ -282,6 +294,20 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
     return element.parent;
   }
 
+  // Hides the code lenses and decorations of an edited file until its new components arrive.
+  private invalidateDecorations(event: TextDocumentChangeEvent): void {
+    if (event.contentChanges.length === 0) {
+      return;
+    }
+    const uri = event.document.uri.toString();
+    if (!Kind2.invalidateDecorationsOnEdit || this._staleUris.has(uri) || !this._files.some(f => Uri.parse(f.uri).toString() === uri)) {
+      return;
+    }
+    this._staleUris.add(uri);
+    this._codeLensesChanged.fire();
+    this.updateDecorations();
+  }
+
   public updateDecorations(): void {
     let decorations = new Map<string, Map<State, DecorationOptions[]>>();
     for (const file of this._files) {
@@ -345,11 +371,18 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
       }
     }
     for (const uri of decorations.keys()) {
-      let editor = window.visibleTextEditors.find(editor => editor.document.uri.toString() === Uri.parse(uri).toString());
-      for (const state of <State[]>["pending", "running", "passed", "reachable", "failed", "unreachable", "stopped", "unknown", "errored", "realizable", "unrealizable", "inputs realizable", "contract realizable", 
-                                    "inputs unrealizable", "contract unrealizable", "type realizable", "type unrealizable", "conflicting","ivc", 
-                                  "mcs cut", "mcs property"]) {
-        editor?.setDecorations(this._decorationTypeMap.get(state)!, decorations.get(uri)?.get(state)!);
+      if (this._staleUris.has(Uri.parse(uri).toString())) {
+        for (const options of decorations.get(uri)!.values()) {
+          options.length = 0;
+        }
+      }
+      // Every editor showing the file, as it can be open in more than one editor group.
+      for (const editor of window.visibleTextEditors.filter(editor => editor.document.uri.toString() === Uri.parse(uri).toString())) {
+        for (const state of <State[]>["pending", "running", "passed", "reachable", "failed", "unreachable", "stopped", "unknown", "errored", "realizable", "unrealizable", "inputs realizable", "contract realizable",
+                                      "inputs unrealizable", "contract unrealizable", "type realizable", "type unrealizable", "conflicting","ivc",
+                                    "mcs cut", "mcs property"]) {
+          editor.setDecorations(this._decorationTypeMap.get(state)!, decorations.get(uri)?.get(state)!);
+        }
       }
     }
   }
@@ -388,12 +421,15 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
     }
   }
 
-  public async updateComponents(uri: string): Promise<void> {
-    // Do not cancel running checks here, since every incremental 
-    // update would cancel the check early 
-    // This is now a main file.
-    const previousFileSet = this._fileMap.get(uri);
-    this._fileMap.set(uri, new Set<String>());
+  // parsedVersion: the version of the document the server parsed (protocol version 2), if known.
+  public async updateComponents(uri: string, parsedVersion?: number | null): Promise<void> {
+    // Do not cancel running checks here, since every incremental
+    // update would cancel the check early
+    const key = Uri.parse(uri).toString();
+    // Only the latest request's response is applied: an older one coming back
+    // later would replace newer components.
+    const request = (this._componentRequests.get(key) ?? 0) + 1;
+    this._componentRequests.set(key, request);
     let getComponentsFailed = false;
     const components: any[] = await this.sendKind2Request("kind2/getComponents", uri).then(values => {
       return (values as string[]).map(value => JSON.parse(value));
@@ -402,15 +438,17 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
       getComponentsFailed = true;
       return [];
     });
-    if (getComponentsFailed) {
-      // Restore previous state and leave the tree untouched on a transient failure.
-      if (previousFileSet) {
-        this._fileMap.set(uri, previousFileSet);
-      } else {
-        this._fileMap.delete(uri);
-      }
+    if (getComponentsFailed || this._componentRequests.get(key) !== request) {
+      // Leave the tree untouched on a transient failure, or for a newer request.
       return;
     }
+    // Whether the components match the text in the editor: only if they come
+    // from a parse of the editor's current version. The server answers from its
+    // cached parse, so whether the file was edited while the request was pending
+    // says nothing about which text that parse read. Without a version (the
+    // server sends none when the file is closed), they are never taken as current.
+    const current = parsedVersion != null
+      && parsedVersion === workspace.textDocuments.find(document => document.uri.toString() === key)?.version;
     // Remove this file, if we need to replace its components.
     let mainFile = this._files.find(f => f.uri === uri);
     let newFiles: File[] = [];
@@ -419,10 +457,24 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
       mainFile.components = []
       newFiles.push(mainFile);
     }
-    const fileSet = this._fileMap.get(uri);
-    if (!fileSet) {
-      throw new Error("File map does not contain main file: " + uri);
+    // Components of older text (the file was edited since that parse) still
+    // update the tree, but their code lenses and decorations stay hidden until
+    // current ones arrive. Only new components make the file's results current
+    // again. With none, as after a parse error, the old ones are kept, at lines
+    // from before the edit.
+    if (!current) {
+      if (Kind2.invalidateDecorationsOnEdit) {
+        this._staleUris.add(key);
+      }
+    } else if (components.length !== 0) {
+      this._staleUris.delete(key);
     }
+    // This is now a main file. Its dependencies are replaced only now: check
+    // results that arrive while the request is pending still find the nodes of
+    // its included files, and a failed or out-of-date request leaves them as
+    // they were.
+    const fileSet = new Set<String>();
+    this._fileMap.set(uri, fileSet);
     for (let component of components) {
       fileSet.add(component.file);
       // Only add components if this is the first time we see their files.
@@ -472,8 +524,20 @@ export class Kind2 implements TreeDataProvider<TreeNode>, CodeLensProvider {
     if (node instanceof Analysis) {
       return;
     }
+    const uri = Uri.parse(node.uri, true);
+    // An edited file's nodes and properties keep their lines from before the
+    // edit until it is parsed again, like its hidden code lenses, so open the
+    // file without moving to a line that may no longer be theirs.
+    if (this._staleUris.has(uri.toString())) {
+      await window.showTextDocument(uri);
+      const name = uri.path.split("/").pop();
+      window.showInformationMessage(workspace.getConfiguration("kind2").get<boolean>("parse_on_save")
+        ? `Kind 2: positions in ${name} are out of date until you save it.`
+        : `Kind 2: positions in ${name} are out of date until it is parsed again.`);
+      return;
+    }
     let range = new Range(node.line, 0, node.line, 0);
-    await window.showTextDocument(Uri.parse(node.uri, true), { selection: range });
+    await window.showTextDocument(uri, { selection: range });
   }
 
   // Analysis launch is from one central method, the analysis 
