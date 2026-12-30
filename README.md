@@ -1,5 +1,5 @@
 # Kind 2 Extension for VS Code
-This extension provides basic support for the Lustre programming language with [Kind 2 Model Checker](https://kind.cs.uiowa.edu) annotations.
+This extension provides basic support for Lucent, the input language of the [Kind 2 Model Checker](https://kind.cs.uiowa.edu), which is an extension of the Lustre programming language. It handles files with the extensions `.luce` and `.lus`.
 
 ## Requirements
 Java 8+ run-time.
@@ -28,7 +28,7 @@ You can also enable/disable modular and compositional analysis modes from Kind's
 ![Analysis modes icons](images/icons.png)
 
 ## Main Features
-* Syntax highlighting for Lustre and Kind 2 constructs.
+* Syntax highlighting for Lucent.
 * Go-to-definition for top level declarations.
 * Document symbol outline.
   ![Outline](images/outline.gif)

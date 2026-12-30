@@ -28,10 +28,13 @@
       {
         "id": "lustre",
         "aliases": [
+          "Lucent",
+          "Lustre",
           "lus"
         ],
         "extensions": [
-          "lus"
+          ".luce",
+          ".lus"
         ],
         "configuration": "language-configuration.json"
       }
@@ -303,7 +306,7 @@
           ],
           "default": "no",
           "order": 0,
-          "description": "Minimize the source Lustre program according to the inductive validity core(s) computed"
+          "description": "Minimize the source Lucent program according to the inductive validity core(s) computed"
         },
         "kind2.mcs": {
           "scope": "machine-overridable",

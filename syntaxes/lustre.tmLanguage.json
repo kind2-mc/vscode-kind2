@@ -1,7 +1,8 @@
 {
-  "name": "Lustre",
+  "name": "Lucent",
   "scopeName": "source.lus",
   "fileTypes": [
+    "luce",
     "lus"
   ],
   "uuid": "23a435f9-1904-4b91-99ee-7609e0e45879",
